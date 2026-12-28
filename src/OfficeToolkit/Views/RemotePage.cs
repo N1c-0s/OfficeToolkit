@@ -1,6 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using Microsoft.Win32;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -45,19 +52,21 @@ public sealed class RemotePage : UserControl
         var target = Ui.Button("Cibler le poste choisi", async () => await TargetSelected());
         var local = Ui.Button("Revenir à ce poste", async () => await _main.SetComputerAsync(null));
         var diag = Ui.Button("Cibler et analyser", async () => { if (await TargetSelected()) { _main.ShowPage("Diagnostic"); await _main.RefreshSummaryAsync(); } });
+        var winrm = Ui.Button("Activer WinRM (PsExec)", async () => await EnableWinRmAsync());
 
         var root = new DockPanel();
         var top = Ui.Stack(8,
             Ui.H1("Postes distants"),
             Ui.Small("Les actions passent par PowerShell à distance (WinRM) avec votre compte administrateur du domaine. Rien n'apparaît chez l'utilisateur. Les actions « session de l'utilisateur » restent à lancer sur son poste."),
             Ui.Row(new TextBlock { Text = "Filtrer", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) }, _filter, load, target, diag, local),
+            Ui.Row(winrm, Ui.Small("Pour un poste « WinRM fermé » : active PowerShell à distance avec PsExec (Sysinternals), puis vérifie.")),
             _count);
         top.Margin = new Thickness(0, 0, 0, 12);
         DockPanel.SetDock(top, Dock.Top);
         root.Children.Add(top);
         var help = Ui.Card(Ui.Stack(4,
             Ui.H2("Prérequis sur les postes"),
-            Ui.Small("WinRM activé par GPO : Configuration ordinateur > Stratégies > Modèles d'administration > Composants Windows > Gestion à distance de Windows > Service WinRM > « Autoriser la gestion à distance du serveur via WinRM », règle de pare-feu « Gestion à distance de Windows » ouverte, service WinRM en démarrage automatique. Ou, sur un poste : winrm quickconfig.")),
+            Ui.Small("WinRM activé par GPO : Configuration ordinateur > Stratégies > Modèles d'administration > Composants Windows > Gestion à distance de Windows > Service WinRM > « Autoriser la gestion à distance du serveur via WinRM », règle de pare-feu « Gestion à distance de Windows » ouverte, service WinRM en démarrage automatique. Ou, poste par poste : bouton « Activer WinRM (PsExec) », ou Enable-PSRemoting -Force en administrateur sur le poste.")),
             margin: new Thickness(0, 12, 0, 0));
         DockPanel.SetDock(help, Dock.Bottom);
         root.Children.Add(help);
@@ -88,6 +97,7 @@ public sealed class RemotePage : UserControl
     {
         var f = _filter.Text.Trim();
         var list = string.IsNullOrEmpty(f) ? _all : _all.Where(c => c.Name.Contains(f, StringComparison.OrdinalIgnoreCase) || c.User.Contains(f, StringComparison.OrdinalIgnoreCase)).ToList();
+        _grid.ItemsSource = null;
         _grid.ItemsSource = list;
         _count.Text = _all.Count == 0 ? "" : $"{list.Count} poste(s) affiché(s) sur {_all.Count} · {_all.Count(c => c.WinRm)} joignable(s) par WinRM";
     }
@@ -98,5 +108,91 @@ public sealed class RemotePage : UserControl
         if (!c.WinRm && MessageBox.Show(Window.GetWindow(this), $"{c.Name} ne répond pas par WinRM. Le cibler quand même ?", "Office Toolkit", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return false;
         await _main.SetComputerAsync(c.Name);
         return true;
+    }
+
+    const string PsExecPage = "https://learn.microsoft.com/sysinternals/downloads/psexec";
+
+    string? FindPsExec()
+    {
+        var saved = _main.Settings.PsExecPath;
+        if (!string.IsNullOrEmpty(saved) && File.Exists(saved)) return saved;
+        var dirs = new List<string> { AppContext.BaseDirectory };
+        dirs.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries));
+        foreach (var d in dirs)
+            foreach (var n in new[] { "PsExec64.exe", "PsExec.exe" })
+            {
+                try
+                {
+                    var f = Path.Combine(d.Trim(), n);
+                    if (File.Exists(f)) { _main.Settings.PsExecPath = f; _main.Settings.Save(); return f; }
+                }
+                catch { }
+            }
+        var win = Window.GetWindow(this);
+        var answer = MessageBox.Show(win,
+            "PsExec.exe est introuvable.\n\nOui : choisir PsExec64.exe ou PsExec.exe sur ce PC.\nNon : ouvrir la page de téléchargement Microsoft (Sysinternals).\n\nLa licence Sysinternals ne permet pas de l'intégrer à Office Toolkit : chaque administrateur le télécharge chez Microsoft.",
+            "PsExec", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+        if (answer == MessageBoxResult.No) { try { Process.Start(new ProcessStartInfo(PsExecPage) { UseShellExecute = true }); } catch { } return null; }
+        if (answer != MessageBoxResult.Yes) return null;
+        var d2 = new OpenFileDialog { Title = "PsExec (Sysinternals)", Filter = "PsExec|PsExec64.exe;PsExec.exe|Programmes (*.exe)|*.exe" };
+        if (d2.ShowDialog() != true) return null;
+        _main.Settings.PsExecPath = d2.FileName;
+        _main.Settings.Save();
+        return d2.FileName;
+    }
+
+    static async Task<bool> TestWinRmAsync(string computer)
+    {
+        var exe = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        var psi = new ProcessStartInfo(exe, $"-NoProfile -NonInteractive -Command \"try {{ Test-WSMan -ComputerName '{computer}' -ErrorAction Stop | Out-Null; exit 0 }} catch {{ exit 1 }}\"")
+        { UseShellExecute = false, CreateNoWindow = true };
+        try
+        {
+            using var p = Process.Start(psi)!;
+            await p.WaitForExitAsync();
+            return p.ExitCode == 0;
+        }
+        catch { return false; }
+    }
+
+    async Task EnableWinRmAsync()
+    {
+        var win = Window.GetWindow(this);
+        var name = (_grid.SelectedItem as ComputerInfo)?.Name;
+        if (string.IsNullOrEmpty(name))
+        {
+            name = InputDialog.Ask(win, "Activer WinRM", "Nom du poste sur lequel activer WinRM (ex. PC-ACCUEIL-02)", "");
+            if (name == null) return;
+            name = name.Trim();
+        }
+        if (!Regex.IsMatch(name, @"^[A-Za-z0-9][A-Za-z0-9.\-]{0,62}$"))
+        {
+            MessageBox.Show(win, $"Nom de poste invalide : {name}", "Office Toolkit");
+            return;
+        }
+        var psexec = FindPsExec();
+        if (psexec == null) return;
+        var msg = $"Activer PowerShell à distance (WinRM) sur {name} ?\n\n" +
+                  "PsExec se connecte au partage ADMIN$ du poste avec votre compte, puis lance en SYSTEM :\n" +
+                  "  Enable-PSRemoting -Force\n" +
+                  "  service WinRM en démarrage automatique\n\n" +
+                  "Effet : service WinRM démarré, écoute sur le port 5985, exception de pare-feu ajoutée. Rien n'apparaît chez l'utilisateur.\n" +
+                  "Pour revenir en arrière sur le poste : Disable-PSRemoting -Force.\n\n" +
+                  "Votre antivirus peut bloquer PsExec : c'est un outil d'administration souvent surveillé.";
+        if (MessageBox.Show(win, msg, "Activer WinRM", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+
+        var oem = Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
+        const string command = "Enable-PSRemoting -Force; Set-Service -Name WinRM -StartupType Automatic; Write-Output ('Service WinRM : ' + (Get-Service WinRM).Status)";
+        var args = $"\\\\{name} -accepteula -nobanner -s powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"{command}\"";
+        var code = await _main.RunProcessAsync($"Activation de WinRM sur {name} (PsExec)", psexec, args, oem);
+        if (code == null) return;
+        if (code != 0) _main.AddLog(LogLevel.Attention, $"PsExec a terminé avec le code {code}. Causes fréquentes : poste éteint, partage ADMIN$ inaccessible (pare-feu « Partage de fichiers et d'imprimantes »), compte sans droits administrateur sur le poste, PsExec bloqué par l'antivirus, réseau du poste en profil Public.");
+
+        _main.AddLog(LogLevel.Info, $"Vérification de WinRM sur {name}…");
+        var ok = await TestWinRmAsync(name);
+        _main.AddLog(ok ? LogLevel.Ok : LogLevel.Erreur, ok ? $"{name} répond par WinRM : il peut être ciblé." : $"{name} ne répond toujours pas par WinRM.");
+        _main.Runs.Add(new ActionRun { Time = DateTime.Now, Title = "Activation de WinRM (PsExec)", Target = name, Status = ok ? "OK" : "Erreur", Details = ok ? "WinRM actif" : $"Code PsExec {code}" });
+        var item = _all.FirstOrDefault(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (item != null) { item.WinRm = ok; if (ok) item.Online = true; Apply(); }
     }
 }

@@ -1,3 +1,4 @@
+using System.Text;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -7,6 +8,7 @@ public partial class App : Application
 {
     protected override void OnStartup(StartupEventArgs e)
     {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         DispatcherUnhandledException += OnUnhandled;
         base.OnStartup(e);
     }

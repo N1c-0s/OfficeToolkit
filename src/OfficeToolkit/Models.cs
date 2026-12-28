@@ -104,6 +104,7 @@ public sealed class AppSettings
     public string Technician { get; set; } = Environment.UserName;
     public string OdtSetupPath { get; set; } = "";
     public string LockFolder { get; set; } = "";
+    public string PsExecPath { get; set; } = "";
     public List<string> RecentComputers { get; set; } = new();
 
     static string FilePath => System.IO.Path.Combine(

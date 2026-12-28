@@ -19,7 +19,7 @@ L'exécutable n'est pas signé : au premier lancement, Windows SmartScreen peut 
 | Teams et OneDrive | Cache Teams, réinitialisation de Teams et de OneDrive. |
 | Fichiers et WebDAV | Diagnostic WebDAV, caches et temporaires Office, cache Office réglé comme le recommande Voltn, service WebClient, limite de 50 Mo levée à 4 Go, fichiers verrous `~$`, approbation du serveur Voltn pour les macros. |
 | Comptes et sécurité | Analyse de compte compromis, transferts externes sur toutes les boîtes, assistant de départ d'un utilisateur (Exchange Online). |
-| Postes distants | Liste des postes du domaine (Active Directory), état WinRM, session ouverte ; choix d'un poste comme cible de toutes les actions. |
+| Postes distants | Liste des postes du domaine (Active Directory), état WinRM, session ouverte ; choix d'un poste comme cible de toutes les actions. Bouton **Activer WinRM (PsExec)** pour un poste où WinRM est fermé. |
 | Déploiement Office | Générateur de configuration de l'Office Deployment Tool et installation sur le poste ciblé, local ou distant. |
 | Rapports | Rapport HTML autonome de la session (constats, actions, journal) à joindre au ticket, ou résumé à copier. |
 | Sauvegardes | Restauration de la dernière opération. |
@@ -36,6 +36,7 @@ L'exécutable n'est pas signé : au premier lancement, Windows SmartScreen peut 
 
 - Windows 10 ou 11, Windows PowerShell 5.1 (présent par défaut).
 - **Postes distants** : WinRM activé sur les postes (GPO « Autoriser la gestion à distance du serveur via WinRM », règle de pare-feu « Gestion à distance de Windows », service WinRM automatique) et un compte administrateur du domaine.
+- **Activer WinRM (PsExec)** : `PsExec64.exe` ou `PsExec.exe`, à [télécharger chez Microsoft (Sysinternals)](https://learn.microsoft.com/sysinternals/downloads/psexec) — sa licence ne permet pas de l'intégrer à l'application. L'outil le cherche à côté de `OfficeToolkit.exe` et dans le PATH, sinon il demande où il se trouve. Le poste doit accepter le partage `ADMIN$` (pare-feu « Partage de fichiers et d'imprimantes ») ; PsExec y lance en SYSTEM `Enable-PSRemoting -Force`, puis l'outil vérifie avec `Test-WSMan`. Votre antivirus peut bloquer PsExec.
 - **Comptes et sécurité** : un compte administrateur Microsoft 365 ; le module `ExchangeOnlineManagement` est installé au premier usage s'il manque.
 - **Déploiement Office** : `setup.exe` de l'[Office Deployment Tool](https://www.microsoft.com/download/details.aspx?id=49117).
 

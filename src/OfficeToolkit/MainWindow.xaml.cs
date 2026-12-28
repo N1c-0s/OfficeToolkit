@@ -255,6 +255,55 @@ public partial class MainWindow : Window
         return result;
     }
 
+    /// <summary>Lance un programme local (PsExec…) en affichant sa sortie dans le journal.</summary>
+    public async Task<int?> RunProcessAsync(string title, string file, string arguments, Encoding encoding)
+    {
+        if (IsBusy) { MessageBox.Show(this, "Une action est déjà en cours.", "Office Toolkit"); return null; }
+        _cts = new CancellationTokenSource();
+        CancelButton.IsEnabled = true;
+        BusyText.Text = title + " en cours…";
+        AddLog(LogLevel.Info, $"▶ {title}");
+        int? code = null;
+        try
+        {
+            var psi = new ProcessStartInfo(file, arguments)
+            {
+                UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = encoding, StandardErrorEncoding = encoding,
+            };
+            using var p = new Process { StartInfo = psi };
+            void Line(string? t, bool err)
+            {
+                if (string.IsNullOrWhiteSpace(t)) return;
+                t = t.Trim();
+                var level = err && t.Contains("error", StringComparison.OrdinalIgnoreCase) ? LogLevel.Erreur : LogLevel.Info;
+                AddLog(level, t);
+            }
+            p.OutputDataReceived += (_, e) => Line(e.Data, false);
+            p.ErrorDataReceived += (_, e) => Line(e.Data, true);
+            p.Start();
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+            using (_cts.Token.Register(() => { try { if (!p.HasExited) p.Kill(true); } catch { } }))
+                await p.WaitForExitAsync();
+            p.WaitForExit();
+            code = p.ExitCode;
+        }
+        catch (Exception ex)
+        {
+            AddLog(LogLevel.Erreur, $"{title} : {ex.Message}");
+        }
+        finally
+        {
+            _cts.Dispose();
+            _cts = null;
+            CancelButton.IsEnabled = false;
+            BusyText.Text = "";
+        }
+        return code;
+    }
+
     /// <summary>Lance une action du catalogue : vérifications, questions, confirmation, exécution.</summary>
     public async Task RunActionAsync(ActionDef a)
     {
