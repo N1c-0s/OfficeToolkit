@@ -255,6 +255,47 @@ public partial class MainWindow : Window
         return result;
     }
 
+    /// <summary>
+    /// Ouvre le panneau Courrier d'Outlook. « control mlcfg32.cpl » échoue souvent avec Office 32 bits
+    /// sur Windows 64 bits : on lance l'applet MLCFG32.CPL d'Office avec le rundll32 de la même architecture.
+    /// </summary>
+    void OpenMailApplet()
+    {
+        var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var candidates = new[]
+        {
+            (System.IO.Path.Combine(pf86, @"Microsoft Office\root\Office16\MLCFG32.CPL"), true),
+            (System.IO.Path.Combine(pf, @"Microsoft Office\root\Office16\MLCFG32.CPL"), false),
+            (System.IO.Path.Combine(pf86, @"Microsoft Office\Office16\MLCFG32.CPL"), true),
+            (System.IO.Path.Combine(pf, @"Microsoft Office\Office16\MLCFG32.CPL"), false),
+            (System.IO.Path.Combine(pf86, @"Microsoft Office\Office15\MLCFG32.CPL"), true),
+            (System.IO.Path.Combine(pf, @"Microsoft Office\Office15\MLCFG32.CPL"), false),
+        };
+        foreach (var (cpl, x86) in candidates)
+        {
+            if (!System.IO.File.Exists(cpl)) continue;
+            var sysDir = x86 && Environment.Is64BitOperatingSystem
+                ? Environment.GetFolderPath(Environment.SpecialFolder.SystemX86)
+                : Environment.SystemDirectory;
+            var rundll = System.IO.Path.Combine(sysDir, "rundll32.exe");
+            try
+            {
+                Process.Start(new ProcessStartInfo(rundll, $"shell32.dll,Control_RunDLL \"{cpl}\"") { UseShellExecute = false });
+                AddLog(LogLevel.Ok, $"Panneau Courrier ouvert ({(x86 ? "Office 32 bits" : "Office 64 bits")}) pour le compte {Environment.UserName}.");
+                if (Computer != null) AddLog(LogLevel.Attention, "Le panneau Courrier s'ouvre sur ce poste, pas sur le poste distant ciblé.");
+                return;
+            }
+            catch (Exception ex) { AddLog(LogLevel.Erreur, $"Panneau Courrier : {ex.Message}"); return; }
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo("control.exe", "mlcfg32.cpl") { UseShellExecute = true });
+            AddLog(LogLevel.Attention, "MLCFG32.CPL introuvable dans les dossiers Office : tentative avec « control mlcfg32.cpl ».");
+        }
+        catch (Exception ex) { AddLog(LogLevel.Erreur, $"Panneau Courrier : {ex.Message}"); }
+    }
+
     /// <summary>Lance un programme local (PsExec…) en affichant sa sortie dans le journal.</summary>
     public async Task<int?> RunProcessAsync(string title, string file, string arguments, Encoding encoding)
     {
@@ -309,6 +350,7 @@ public partial class MainWindow : Window
     {
         if (a.Engine == null)
         {
+            if (a.LocalFile == "mlcfg32") { OpenMailApplet(); return; }
             try { Process.Start(new ProcessStartInfo(a.LocalFile!, a.LocalArgs ?? "") { UseShellExecute = true }); }
             catch (Exception ex) { AddLog(LogLevel.Erreur, $"{a.Title} : {ex.Message}"); }
             return;

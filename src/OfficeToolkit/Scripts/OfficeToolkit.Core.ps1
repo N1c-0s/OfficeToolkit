@@ -477,7 +477,24 @@ function Start-OutlookWithSwitch {
 }
 
 function Open-MailControlPanel {
-    Write-Log 'Ouverture du panneau Courrier (profils Outlook).'
+    # « control mlcfg32.cpl » échoue souvent avec Office 32 bits sur Windows 64 bits :
+    # on lance l'applet MLCFG32.CPL d'Office avec le rundll32 de la même architecture.
+    $pf86 = ${env:ProgramFiles(x86)}
+    $candidates = @(
+        @{ Cpl = "$pf86\Microsoft Office\root\Office16\MLCFG32.CPL"; X86 = $true },
+        @{ Cpl = "$env:ProgramFiles\Microsoft Office\root\Office16\MLCFG32.CPL"; X86 = $false },
+        @{ Cpl = "$pf86\Microsoft Office\Office16\MLCFG32.CPL"; X86 = $true },
+        @{ Cpl = "$env:ProgramFiles\Microsoft Office\Office16\MLCFG32.CPL"; X86 = $false }
+    )
+    foreach ($c in $candidates) {
+        if ($pf86 -and (Test-Path -LiteralPath $c.Cpl)) {
+            $sys = if ($c.X86 -and [Environment]::Is64BitOperatingSystem) { Join-Path $env:SystemRoot 'SysWOW64' } else { Join-Path $env:SystemRoot 'System32' }
+            Start-Process -FilePath (Join-Path $sys 'rundll32.exe') -ArgumentList ('shell32.dll,Control_RunDLL "{0}"' -f $c.Cpl)
+            Write-Log "Panneau Courrier ouvert ($($c.Cpl))." 'OK'
+            return
+        }
+    }
+    Write-Log 'MLCFG32.CPL introuvable dans les dossiers Office : tentative avec control mlcfg32.cpl.' 'ATTENTION'
     Start-Process -FilePath 'control.exe' -ArgumentList 'mlcfg32.cpl'
 }
 
