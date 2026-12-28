@@ -54,11 +54,11 @@ L'exécutable n'est pas signé : au premier lancement, Windows SmartScreen peut 
 dotnet publish src/OfficeToolkit/OfficeToolkit.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
 ```
 
-La GitHub Action `.github/workflows/build.yml` compile à chaque push sur `main` (exécutable disponible dans les artefacts du run). Pour publier une release :
+La GitHub Action `.github/workflows/build.yml` compile à chaque push sur `main` (exécutable disponible dans les artefacts du run).
 
-```bash
-git tag v2.0.1
-git push origin v2.0.1
-```
+Pour publier une release, au choix :
 
-La release `Office Toolkit 2.0.1` est créée avec `OfficeToolkit-2.0.1-win-x64.zip` et la version PowerShell.
+- dans GitHub : onglet **Actions** > **Build** > **Run workflow**, saisir la version (ex. `2.0.0`) ;
+- ou en ligne de commande : `git tag v2.0.1` puis `git push origin v2.0.1`.
+
+La release `Office Toolkit <version>` est créée avec `OfficeToolkit-<version>-win-x64.zip` et la version PowerShell.
