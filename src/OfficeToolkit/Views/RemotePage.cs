@@ -110,35 +110,81 @@ public sealed class RemotePage : UserControl
         return true;
     }
 
-    const string PsExecPage = "https://learn.microsoft.com/sysinternals/downloads/psexec";
 
-    string? FindPsExec()
+    static string ToolsDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OfficeToolkit", "Tools");
+    static string PsExecName => Environment.Is64BitOperatingSystem ? "PsExec64.exe" : "PsExec.exe";
+
+    /// <summary>Vérifie que le fichier est signé par Microsoft (signature Authenticode valide).</summary>
+    static async Task<bool> IsSignedByMicrosoftAsync(string file)
     {
-        var saved = _main.Settings.PsExecPath;
-        if (!string.IsNullOrEmpty(saved) && File.Exists(saved)) return saved;
-        var dirs = new List<string> { AppContext.BaseDirectory };
-        dirs.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries));
-        foreach (var d in dirs)
+        var exe = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        var script = $"$s = Get-AuthenticodeSignature -LiteralPath '{file.Replace("'", "''")}'; if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match 'O=Microsoft Corporation') {{ exit 0 }} else {{ exit 1 }}";
+        var psi = new ProcessStartInfo(exe, $"-NoProfile -NonInteractive -Command \"{script}\"") { UseShellExecute = false, CreateNoWindow = true };
+        try
+        {
+            using var p = Process.Start(psi)!;
+            await p.WaitForExitAsync();
+            return p.ExitCode == 0;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Renvoie PsExec prêt à l'emploi : déjà présent, ou téléchargé chez Microsoft au premier usage.</summary>
+    async Task<string?> GetPsExecAsync()
+    {
+        var candidates = new List<string>();
+        if (!string.IsNullOrEmpty(_main.Settings.PsExecPath)) candidates.Add(_main.Settings.PsExecPath);
+        candidates.Add(Path.Combine(ToolsDir, PsExecName));
+        foreach (var d in new[] { AppContext.BaseDirectory }.Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)))
             foreach (var n in new[] { "PsExec64.exe", "PsExec.exe" })
             {
-                try
-                {
-                    var f = Path.Combine(d.Trim(), n);
-                    if (File.Exists(f)) { _main.Settings.PsExecPath = f; _main.Settings.Save(); return f; }
-                }
-                catch { }
+                try { candidates.Add(Path.Combine(d.Trim(), n)); } catch { }
             }
+        foreach (var f in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!File.Exists(f)) continue;
+            if (await IsSignedByMicrosoftAsync(f))
+            {
+                if (!string.Equals(_main.Settings.PsExecPath, f, StringComparison.OrdinalIgnoreCase)) { _main.Settings.PsExecPath = f; _main.Settings.Save(); }
+                return f;
+            }
+            _main.AddLog(LogLevel.Attention, $"{f} n'a pas de signature Microsoft valide : ignoré.");
+        }
+
         var win = Window.GetWindow(this);
+        var url = "https://live.sysinternals.com/" + PsExecName;
+        var target = Path.Combine(ToolsDir, PsExecName);
         var answer = MessageBox.Show(win,
-            "PsExec.exe est introuvable.\n\nOui : choisir PsExec64.exe ou PsExec.exe sur ce PC.\nNon : ouvrir la page de téléchargement Microsoft (Sysinternals).\n\nLa licence Sysinternals ne permet pas de l'intégrer à Office Toolkit : chaque administrateur le télécharge chez Microsoft.",
-            "PsExec", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-        if (answer == MessageBoxResult.No) { try { Process.Start(new ProcessStartInfo(PsExecPage) { UseShellExecute = true }); } catch { } return null; }
+            $"PsExec n'est pas encore sur ce PC.\n\nLe télécharger maintenant chez Microsoft ?\n{url}\n\nIl sera enregistré dans {ToolsDir}, et sa signature Microsoft vérifiée avant chaque utilisation. Une seule fois : ensuite, il est prêt.\n\nEn l'utilisant, vous acceptez la licence Sysinternals (live.sysinternals.com/Eula.txt).",
+            "PsExec", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (answer != MessageBoxResult.Yes) return null;
-        var d2 = new OpenFileDialog { Title = "PsExec (Sysinternals)", Filter = "PsExec|PsExec64.exe;PsExec.exe|Programmes (*.exe)|*.exe" };
-        if (d2.ShowDialog() != true) return null;
-        _main.Settings.PsExecPath = d2.FileName;
-        _main.Settings.Save();
-        return d2.FileName;
+        try
+        {
+            Directory.CreateDirectory(ToolsDir);
+            var tmp = target + ".download";
+            _main.AddLog(LogLevel.Info, $"Téléchargement de {url}…");
+            using (var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(2) })
+            {
+                var bytes = await http.GetByteArrayAsync(url);
+                await File.WriteAllBytesAsync(tmp, bytes);
+            }
+            if (!await IsSignedByMicrosoftAsync(tmp))
+            {
+                File.Delete(tmp);
+                _main.AddLog(LogLevel.Erreur, "Le fichier téléchargé n'a pas de signature Microsoft valide : supprimé, rien n'a été lancé.");
+                return null;
+            }
+            File.Move(tmp, target, true);
+            _main.Settings.PsExecPath = target;
+            _main.Settings.Save();
+            _main.AddLog(LogLevel.Ok, $"PsExec prêt : {target} (signature Microsoft vérifiée).");
+            return target;
+        }
+        catch (Exception ex)
+        {
+            _main.AddLog(LogLevel.Erreur, $"Téléchargement de PsExec impossible : {ex.Message}. Vous pouvez placer PsExec64.exe à côté de OfficeToolkit.exe.");
+            return null;
+        }
     }
 
     static async Task<bool> TestWinRmAsync(string computer)
@@ -170,7 +216,7 @@ public sealed class RemotePage : UserControl
             MessageBox.Show(win, $"Nom de poste invalide : {name}", "Office Toolkit");
             return;
         }
-        var psexec = FindPsExec();
+        var psexec = await GetPsExecAsync();
         if (psexec == null) return;
         var msg = $"Activer PowerShell à distance (WinRM) sur {name} ?\n\n" +
                   "PsExec se connecte au partage ADMIN$ du poste avec votre compte, puis lance en SYSTEM :\n" +
