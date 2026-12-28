@@ -1,0 +1,64 @@
+# Office Toolkit
+
+Application Windows de dépannage Office pour administrateurs système : Office 2016, 2019, 2021, 2024 et Microsoft 365, Exchange Online, Teams, OneDrive et lecteurs WebDAV (Voltn / NetExplorer).
+
+## Télécharger
+
+Dans **Releases**, prendre `OfficeToolkit-<version>-win-x64.zip`. Il contient un seul fichier, `OfficeToolkit.exe`, autonome : rien à installer, pas besoin du runtime .NET.
+
+L'exécutable n'est pas signé : au premier lancement, Windows SmartScreen peut afficher « Windows a protégé votre ordinateur ». Cliquer sur « Informations complémentaires », puis « Exécuter quand même ». Pour supprimer cet avertissement sur le parc, signer l'exécutable avec un certificat de signature de code de l'entreprise.
+
+## Ce que fait l'application
+
+| Section | Actions |
+|---|---|
+| Diagnostic | Analyse du poste et de l'utilisateur : version d'Office et fin de support, versions en double, profils Outlook, fichiers .ost/.pst, WebDAV, disque. Points à corriger avec leur bouton de correction. |
+| Outlook | Mode sans échec, réinitialisation du volet, **réinitialisation complète de la configuration Outlook** (clé 16.0\Outlook et dossiers AppData, par `HKEY_USERS\<SID>`), compléments, fichiers de données, SCANPST, recherche Windows et index. |
+| Connexion et licences | État des licences, nettoyage des identifiants Microsoft 365 (OneAuth, IdentityCache, Common\Identity, Gestionnaire d'identification), réinitialisation des licences, comptes professionnels. |
+| Installation et réparation | Réparation rapide et en ligne, mise à jour, **désinstallation complète d'Office** (simulation d'abord), outil Microsoft en secours. |
+| Teams et OneDrive | Cache Teams, réinitialisation de Teams et de OneDrive. |
+| Fichiers et WebDAV | Diagnostic WebDAV, caches et temporaires Office, cache Office réglé comme le recommande Voltn, service WebClient, limite de 50 Mo levée à 4 Go, fichiers verrous `~$`, approbation du serveur Voltn pour les macros. |
+| Comptes et sécurité | Analyse de compte compromis, transferts externes sur toutes les boîtes, assistant de départ d'un utilisateur (Exchange Online). |
+| Postes distants | Liste des postes du domaine (Active Directory), état WinRM, session ouverte ; choix d'un poste comme cible de toutes les actions. |
+| Déploiement Office | Générateur de configuration de l'Office Deployment Tool et installation sur le poste ciblé, local ou distant. |
+| Rapports | Rapport HTML autonome de la session (constats, actions, journal) à joindre au ticket, ou résumé à copier. |
+| Sauvegardes | Restauration de la dernière opération. |
+
+## Principes de sécurité
+
+- **Rien n'est supprimé sans sauvegarde** : les clés de registre sont exportées en `.reg` puis renommées en `*.old_<date>`, les dossiers sont renommés. Chaque opération écrit un `manifest.json` qui permet la restauration. Sauvegardes et journaux : `C:\OfficeToolkit` sur le poste concerné.
+- **Chaque action qui modifie le poste demande une confirmation** qui dit ce qui va changer.
+- L'outil travaille sur **l'utilisateur choisi** (son registre par `HKEY_USERS\<SID>`, son dossier de profil), même lancé avec un compte administrateur. Si sa session est fermée, son registre est chargé temporairement.
+- Les actions marquées **« session de l'utilisateur »** (mode sans échec d'Outlook, Teams, OneDrive…) doivent être lancées dans la session Windows de l'utilisateur, sans élévation.
+- La désinstallation complète retire **toutes** les versions d'Office du poste.
+
+## Prérequis
+
+- Windows 10 ou 11, Windows PowerShell 5.1 (présent par défaut).
+- **Postes distants** : WinRM activé sur les postes (GPO « Autoriser la gestion à distance du serveur via WinRM », règle de pare-feu « Gestion à distance de Windows », service WinRM automatique) et un compte administrateur du domaine.
+- **Comptes et sécurité** : un compte administrateur Microsoft 365 ; le module `ExchangeOnlineManagement` est installé au premier usage s'il manque.
+- **Déploiement Office** : `setup.exe` de l'[Office Deployment Tool](https://www.microsoft.com/download/details.aspx?id=49117).
+
+## Architecture
+
+- `src/OfficeToolkit` : application WPF .NET 8 (C#).
+- `src/OfficeToolkit/Scripts` : moteur PowerShell embarqué dans l'exécutable et extrait au lancement dans `%LOCALAPPDATA%\OfficeToolkit\Scripts\<version>` :
+  - `Runner.ps1` : point d'entrée, exécution locale ou à distance (`New-PSSession`, `Invoke-Command`).
+  - `OfficeToolkit.Core.ps1` : toutes les actions. Les messages sortent en lignes `OTK|NIVEAU|texte`, les données en `OTK|JSON|{...}`.
+  - `Remove-OfficeComplete.ps1` : désinstallation complète d'Office, utilisable seule (`-Simulation`, `-Force`, `-SkipUninstall`, `-KeepLicenses`, `-Reboot`).
+- `powershell/` : version script de l'outil (interface WinForms) et lanceurs `.cmd`, pour les postes où l'on préfère un script.
+
+## Compiler
+
+```powershell
+dotnet publish src/OfficeToolkit/OfficeToolkit.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+```
+
+La GitHub Action `.github/workflows/build.yml` compile à chaque push sur `main` (exécutable disponible dans les artefacts du run). Pour publier une release :
+
+```bash
+git tag v2.0.1
+git push origin v2.0.1
+```
+
+La release `Office Toolkit 2.0.1` est créée avec `OfficeToolkit-2.0.1-win-x64.zip` et la version PowerShell.

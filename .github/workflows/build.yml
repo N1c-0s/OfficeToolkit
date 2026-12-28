@@ -1,0 +1,75 @@
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Vérifier les scripts PowerShell
+        shell: pwsh
+        run: |
+          $failed = $false
+          foreach ($f in Get-ChildItem -Recurse -Filter *.ps1) {
+            $t = $null; $e = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$t, [ref]$e)
+            if ($e.Count) { $failed = $true; $e | ForEach-Object { Write-Host "::error file=$($f.FullName),line=$($_.Extent.StartLineNumber)::$($_.Message)" } }
+          }
+          if ($failed) { exit 1 }
+
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = '2.0.0'
+          if ('${{ github.ref_type }}' -eq 'tag') { $v = '${{ github.ref_name }}'.TrimStart('v') }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Publier l'exécutable
+        run: >
+          dotnet publish src/OfficeToolkit/OfficeToolkit.csproj -c Release -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -p:DebugType=none
+          -p:Version=${{ steps.ver.outputs.version }}
+          -o publish
+
+      - name: Préparer le zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item publish/OfficeToolkit.exe dist/
+          Copy-Item README.md dist/
+          Compress-Archive -Path dist/* -DestinationPath OfficeToolkit-${{ steps.ver.outputs.version }}-win-x64.zip -Force
+          Compress-Archive -Path powershell/* -DestinationPath OfficeToolkit-PowerShell-${{ steps.ver.outputs.version }}.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OfficeToolkit-${{ steps.ver.outputs.version }}
+          path: |
+            OfficeToolkit-*.zip
+
+      - name: Créer la release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Office Toolkit ${{ steps.ver.outputs.version }}
+          generate_release_notes: true
+          files: |
+            OfficeToolkit-*.zip
