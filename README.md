@@ -6,14 +6,14 @@ Application Windows de dépannage Office pour administrateurs système : Office 
 
 Dans **Releases**, prendre `OfficeToolkit-<version>-win-x64.zip`. Il contient un seul fichier, `OfficeToolkit.exe`, autonome : rien à installer, pas besoin du runtime .NET.
 
-L'exécutable n'est pas signé : au premier lancement, Windows SmartScreen peut afficher « Windows a protégé votre ordinateur ». Cliquer sur « Informations complémentaires », puis « Exécuter quand même ». Pour supprimer cet avertissement sur le parc, signer l'exécutable avec un certificat de signature de code de l'entreprise.
+Sans signature, Windows SmartScreen peut afficher au premier lancement « Windows a protégé votre ordinateur » : cliquer sur « Informations complémentaires », puis « Exécuter quand même ». Voir **Signature** plus bas.
 
 ## Ce que fait l'application
 
 | Section | Actions |
 |---|---|
 | Diagnostic | Analyse du poste et de l'utilisateur : version d'Office et fin de support, versions en double, profils Outlook, fichiers .ost/.pst, WebDAV, disque. Points à corriger avec leur bouton de correction. |
-| Outlook | Mode sans échec, réinitialisation du volet, **réinitialisation complète de la configuration Outlook** (clé 16.0\Outlook et dossiers AppData, par `HKEY_USERS\<SID>`), compléments, fichiers de données, SCANPST, recherche Windows et index. |
+| Outlook | **Assistant « Outlook ne démarre pas »** (enchaîne les étapes et s'arrête dès qu'Outlook redémarre deux fois de suite), mode sans échec, réinitialisation du volet, **réinitialisation complète de la configuration Outlook** (clé 16.0\Outlook et dossiers AppData, par `HKEY_USERS\<SID>`), compléments, fichiers de données, SCANPST, recherche Windows et index. |
 | Connexion et licences | État des licences, nettoyage des identifiants Microsoft 365 (OneAuth, IdentityCache, Common\Identity, Gestionnaire d'identification), réinitialisation des licences, comptes professionnels. |
 | Installation et réparation | Réparation rapide et en ligne, mise à jour, **désinstallation complète d'Office** (simulation d'abord), outil Microsoft en secours. |
 | Teams et OneDrive | Cache Teams, réinitialisation de Teams et de OneDrive. |
@@ -63,3 +63,26 @@ Pour publier une release, au choix :
 - ou en ligne de commande : `git tag v2.0.1` puis `git push origin v2.0.1`.
 
 La release `Office Toolkit <version>` est créée avec `OfficeToolkit-<version>-win-x64.zip` et la version PowerShell.
+
+## Signature
+
+La GitHub Action signe `OfficeToolkit.exe` si deux secrets existent dans le dépôt (**Settings > Secrets and variables > Actions > New repository secret**) :
+
+| Secret | Contenu |
+|---|---|
+| `SIGNING_CERT_PFX_BASE64` | Le certificat de signature de code avec sa clé privée (.pfx), encodé en Base64 |
+| `SIGNING_CERT_PASSWORD` | Le mot de passe du .pfx |
+
+Avec une autorité de certification interne (AD CS) :
+
+1. Sur l'autorité : dupliquer le modèle **Signature de code**, autoriser l'exportation de la clé privée, publier le modèle.
+2. Sur votre poste : `certmgr.msc` > Personnel > Demander un nouveau certificat > le modèle de signature de code.
+3. Exporter le certificat **avec la clé privée** en .pfx, protégé par un mot de passe.
+4. Encoder le fichier : `[Convert]::ToBase64String([IO.File]::ReadAllBytes("signature.pfx")) | Set-Clipboard`, puis coller dans le secret `SIGNING_CERT_PFX_BASE64`.
+5. Relancer le workflow Build. Supprimer ensuite le .pfx de votre poste ou le ranger en lieu sûr.
+
+Ce qu'apporte un certificat **interne** : éditeur connu (votre entreprise) dans la fenêtre d'élévation des postes du domaine, contrôle d'intégrité, règles AppLocker / WDAC et exclusions antivirus par éditeur. Ce qu'il n'apporte pas : la réputation SmartScreen, réservée aux certificats publics. Un `.exe` téléchargé depuis GitHub peut donc encore déclencher SmartScreen ; copié depuis un partage réseau de l'entreprise, il n'est pas marqué « provenant d'Internet » et ne le déclenche pas.
+
+Pour supprimer aussi SmartScreen : un certificat public, par exemple **Azure Artifact Signing** (ex-Trusted Signing, ouvert aux organisations de l'Union européenne), utilisable depuis GitHub Actions.
+
+Les secrets d'un dépôt public restent privés : ils ne s'affichent pas dans les journaux et ne sont pas transmis aux pull requests venant d'autres dépôts.

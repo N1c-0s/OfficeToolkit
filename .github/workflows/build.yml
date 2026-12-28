@@ -87,7 +87,8 @@ jobs:
       - name: Signature absente
         if: env.SIGN_PFX == ''
         shell: pwsh
-        run: Write-Host "::notice::Exécutable non signé : ajoutez les secrets SIGNING_CERT_PFX_BASE64 et SIGNING_CERT_PASSWORD pour le signer (README > Signature)."
+        run: |
+          Write-Host "::notice::Exécutable non signé. Ajoutez les secrets SIGNING_CERT_PFX_BASE64 et SIGNING_CERT_PASSWORD pour le signer (README, section Signature)."
 
       - name: Préparer le zip
         shell: pwsh
