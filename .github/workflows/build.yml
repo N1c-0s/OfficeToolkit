@@ -18,6 +18,10 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # Certificat de signature de code (facultatif) : secrets du dépôt, voir README > Signature.
+      SIGN_PFX: ${{ secrets.SIGNING_CERT_PFX_BASE64 }}
+      SIGN_PWD: ${{ secrets.SIGNING_CERT_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -61,6 +65,29 @@ jobs:
           -p:DebugType=none
           -p:Version=${{ steps.ver.outputs.version }}
           -o publish
+
+      - name: Signer l'exécutable
+        if: env.SIGN_PFX != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'sign.pfx'
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX))
+            $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $signtool) { Write-Host '::error::signtool.exe introuvable'; exit 1 }
+            & $signtool.FullName sign /f $pfx /p $env:SIGN_PWD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /d "Office Toolkit" publish\OfficeToolkit.exe
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
+          $sig = Get-AuthenticodeSignature publish\OfficeToolkit.exe
+          Write-Host "Signé par : $($sig.SignerCertificate.Subject)"
+          Write-Host "État sur le runner GitHub : $($sig.Status) (une autorité interne n'y est pas reconnue : normal, elle l'est sur les postes du domaine)"
+
+      - name: Signature absente
+        if: env.SIGN_PFX == ''
+        shell: pwsh
+        run: Write-Host "::notice::Exécutable non signé : ajoutez les secrets SIGNING_CERT_PFX_BASE64 et SIGNING_CERT_PASSWORD pour le signer (README > Signature)."
 
       - name: Préparer le zip
         shell: pwsh

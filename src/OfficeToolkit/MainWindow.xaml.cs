@@ -351,6 +351,7 @@ public partial class MainWindow : Window
         if (a.Engine == null)
         {
             if (a.LocalFile == "mlcfg32") { OpenMailApplet(); return; }
+            if (a.LocalFile == "wizard-outlook") { new OutlookWizard(this).ShowDialog(); return; }
             try { Process.Start(new ProcessStartInfo(a.LocalFile!, a.LocalArgs ?? "") { UseShellExecute = true }); }
             catch (Exception ex) { AddLog(LogLevel.Erreur, $"{a.Title} : {ex.Message}"); }
             return;

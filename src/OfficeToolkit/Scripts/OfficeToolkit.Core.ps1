@@ -1247,7 +1247,8 @@ $Script:AllowedActions = @(
     'Clear-TeamsCache','Reset-TeamsApp','Reset-OneDrive',
     'Show-WebDavDiagnostic','Clear-OfficeTempCache','Set-OfficeCachePolicy','Restart-WebClientService','Set-WebDavSizeLimit','Find-OfficeLockFiles','Set-WebDavTrust',
     'Test-CompromisedAccount','Find-ExternalForwarding','Invoke-UserDeparture',
-    'Restore-LastBackup','Get-ProfilesJson','Get-SummaryJson','Get-ComputersJson','Install-OfficeOdt'
+    'Restore-LastBackup','Get-ProfilesJson','Get-SummaryJson','Get-ComputersJson','Install-OfficeOdt',
+    'Test-OutlookStart','Start-OutlookPlain','Find-AutoMappedMailboxes','Disable-MailboxAutoMapping'
 )
 
 function Invoke-EngineAction {
@@ -1266,4 +1267,93 @@ function Invoke-EngineAction {
     } catch {
         Write-Log $_.Exception.Message 'ERREUR'
     }
+}
+
+# ---------------------------------------------------------------------------
+# Assistant « Outlook ne démarre pas »
+# ---------------------------------------------------------------------------
+function Test-OutlookStart {
+    # Lance Outlook (dans la session qui exécute l'outil) et regarde si sa fenêtre principale s'ouvre.
+    # La fenêtre principale s'appelle « Boîte de réception - adresse - Outlook » ; la boîte d'erreur s'appelle « Microsoft Outlook ».
+    param([string]$Switch = '', [int]$Seconds = 45, [bool]$Twice = $false, [bool]$LeaveOpen = $true)
+    $exe = Get-OutlookExe
+    if (-not $exe) { Write-Log 'OUTLOOK.EXE introuvable.' 'ERREUR'; Write-Json ([pscustomobject]@{ Kind = 'olstart'; Ok = $false; Runs = @() }); return }
+    Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+    $runs = @()
+    $count = 1
+    if ($Twice) { $count = 2 }
+    for ($i = 1; $i -le $count; $i++) {
+        $label = 'Lancement'
+        if ($Switch) { $label = "Lancement avec $Switch" }
+        if ($Twice) { $label = "$label ($i/$count)" }
+        Write-Log "$label…"
+        if ($Switch -and $i -eq 1) { Start-Process -FilePath $exe -ArgumentList $Switch } else { Start-Process -FilePath $exe }
+        $start = Get-Date
+        $ok = $false; $title = ''; $exited = $false
+        while (((Get-Date) - $start).TotalSeconds -lt $Seconds) {
+            Start-Sleep -Seconds 2
+            $procs = @(Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue)
+            if ($procs.Count -eq 0) {
+                if (((Get-Date) - $start).TotalSeconds -gt 10) { $exited = $true; break }
+                continue
+            }
+            $title = (@($procs | ForEach-Object { $_.MainWindowTitle } | Where-Object { $_ }) -join ' | ')
+            if ($title -match ' - .*Outlook') { $ok = $true; break }
+        }
+        if ($ok) { Write-Log "Outlook ouvert : « $title »." 'OK' }
+        elseif ($exited) { Write-Log 'Outlook s''est fermé sans ouvrir sa fenêtre.' 'ATTENTION' }
+        else { Write-Log ("Outlook ne s'est pas ouvert en {0} s (fenêtre : « {1} »)." -f $Seconds, $title) 'ATTENTION' }
+        $runs += [pscustomobject]@{ Ok = $ok; Title = $title }
+        $last = ($i -eq $count)
+        if (-not $ok -or -not $last -or -not $LeaveOpen) {
+            foreach ($p in @(Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue)) {
+                if ($ok) { [void]$p.CloseMainWindow() }
+            }
+            $wait = 0
+            while ($ok -and $wait -lt 20 -and (Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds 1; $wait++ }
+            Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 3
+        }
+        if (-not $ok) { break }
+    }
+    $all = (@($runs | Where-Object { -not $_.Ok }).Count -eq 0) -and $runs.Count -eq $count
+    Write-Json ([pscustomobject]@{ Kind = 'olstart'; Ok = $all; Runs = $runs; Switch = $Switch })
+}
+
+function Start-OutlookPlain {
+    $exe = Get-OutlookExe
+    if (-not $exe) { Write-Log 'OUTLOOK.EXE introuvable.' 'ERREUR'; return }
+    Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Process -FilePath $exe
+    Write-Log 'Outlook lancé.'
+}
+
+function Find-AutoMappedMailboxes {
+    if (-not (Connect-Exo)) { return }
+    $user = (Read-Text 'Adresse de l''utilisateur').Trim()
+    if (-not $user) { return }
+    Write-Section "Boîtes sur lesquelles $user a un accès total (peut prendre quelques minutes)"
+    $perms = @(Get-Mailbox -ResultSize Unlimited | Get-MailboxPermission -User $user -ErrorAction SilentlyContinue |
+        Where-Object { $_.AccessRights -contains 'FullAccess' -and -not $_.IsInherited })
+    $names = @($perms | ForEach-Object { [string]$_.Identity } | Sort-Object -Unique)
+    if ($names.Count -eq 0) { Write-Log 'Aucune autre boîte : rien n''est ajouté automatiquement par des droits actuels.' 'OK' }
+    foreach ($n in $names) { Write-Log "Accès total sur : $n (ajoutée automatiquement dans Outlook si le droit a été donné avec le mappage automatique, le réglage par défaut)" 'ATTENTION' }
+    Write-Json ([pscustomobject]@{ Kind = 'automap'; User = $user; Mailboxes = $names })
+}
+
+function Disable-MailboxAutoMapping {
+    # Redonne le droit avec -AutoMapping $false : l'accès est conservé, la boîte ne s'ajoute plus seule.
+    if (-not (Connect-Exo)) { return }
+    $user = (Read-Text 'Adresse de l''utilisateur').Trim()
+    $list = @((Read-Text 'Boîtes, séparées par des points-virgules') -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if (-not $user -or $list.Count -eq 0) { return }
+    Write-Section "Arrêt de l'ajout automatique pour $user"
+    foreach ($m in $list) {
+        try {
+            Add-MailboxPermission -Identity $m -User $user -AccessRights FullAccess -AutoMapping $false -ErrorAction Stop | Out-Null
+            Write-Log "$m : accès conservé, ajout automatique arrêté." 'OK'
+        } catch { Write-Log "$m : $($_.Exception.Message)" 'ERREUR' }
+    }
+    Write-Log 'Le changement côté serveur peut prendre de 30 minutes à quelques heures.' 'ATTENTION'
 }

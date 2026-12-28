@@ -21,13 +21,13 @@ public sealed class ActionsPage : UserControl
             if (a.Has(ActionFlags.Admin)) tags.Children.Add(Ui.Badge("administrateur", "warn"));
             if (a.Has(ActionFlags.Session)) tags.Children.Add(Ui.Badge("session de l'utilisateur", "neutral"));
             if (a.Has(ActionFlags.Cloud)) tags.Children.Add(Ui.Badge("Microsoft 365", "neutral"));
-            if (a.Engine == null) tags.Children.Add(Ui.Badge("ce poste", "neutral"));
+            if (a.Engine == null && a.LocalFile != "wizard-outlook") tags.Children.Add(Ui.Badge("ce poste", "neutral"));
             else if (!a.Has(ActionFlags.Session) && !a.Has(ActionFlags.Cloud)) tags.Children.Add(Ui.Badge("à distance possible", "ok"));
             if (a.Confirm != null) tags.Children.Add(Ui.Badge("modifie le poste", "neutral"));
 
             var run = new Button
             {
-                Content = a.Engine == null ? "Ouvrir" : "Lancer",
+                Content = a.LocalFile == "wizard-outlook" ? "Démarrer l'assistant" : a.Engine == null ? "Ouvrir" : "Lancer",
                 Style = (Style)Application.Current.FindResource(a.Id == "rm-real" ? "Danger" : "Primary"),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 Margin = new Thickness(0, 12, 0, 0),

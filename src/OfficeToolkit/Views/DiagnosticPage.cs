@@ -26,7 +26,8 @@ public sealed class DiagnosticPage : UserControl
         var analyze = Ui.Button("Analyser", async () => await _main.RefreshSummaryAsync(), "Primary");
         var full = Ui.Button("Analyse détaillée dans le journal", async () => await _main.RunActionAsync(ActionCatalog.Get("diag-full")));
         var head = new DockPanel { LastChildFill = true };
-        var buttons = Ui.Row(analyze, full);
+        var wizard = Ui.Button("Outlook ne démarre pas", async () => await _main.RunActionAsync(ActionCatalog.Get("ol-wizard")));
+        var buttons = Ui.Row(analyze, full, wizard);
         DockPanel.SetDock(buttons, Dock.Right);
         head.Children.Add(buttons);
         head.Children.Add(Ui.Stack(4, _title, _subtitle));
